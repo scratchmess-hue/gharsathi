@@ -1,0 +1,19 @@
+{
+  "name": "GharSathi — Nepal Family Care Concierge",
+  "short_name": "GharSathi",
+  "description": "Trusted local companions, healthcare accompaniment, and home care in Nepal with live Proof-of-Care for diaspora families.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF9F6",
+  "theme_color": "#0F766E",
+  "categories": ["health", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
