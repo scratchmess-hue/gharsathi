@@ -135,62 +135,58 @@ def build_resources_arsc(app_name: str, icon_path: str, package_name: str) -> by
 
 
 def build_manifest_axml() -> bytes:
-    pool_list: list[str] = []
-    pool_map: dict[str, int] = {}
-    res_map_ids: list[int] = []
+    attr_names_ordered = list(ATTR_IDS.keys())
+    res_map_ids = [ATTR_IDS[k] for k in attr_names_ordered]
+    pool_list: list[str] = list(attr_names_ordered)
+    pool_idx: dict[str, int] = {s: i for i, s in enumerate(pool_list)}
 
-    def intern(s: str) -> int:
-        if s not in pool_map:
-            pool_map[s] = len(pool_list)
+    def sidx(s: str | None) -> int:
+        if s is None:
+            return 0xFFFFFFFF
+        if s not in pool_idx:
+            pool_idx[s] = len(pool_list)
             pool_list.append(s)
-        return pool_map[s]
+        return pool_idx[s]
 
-    for attr_name, res_id in ATTR_IDS.items():
-        intern(attr_name)
-        res_map_ids.append(res_id)
-
-    ns_prefix = intern("android")
-    ns_uri = intern(ANDROID_NS)
-    T_STR, T_DEC, T_BOOL, T_REF = 0x03, 0x10, 0x12, 0x01
-
-    xml_chunks = bytearray()
+    ns_prefix = sidx("android")
+    ns_uri = sidx(ANDROID_NS)
     line_no = 1
-    xml_chunks.extend(struct.pack("<HHIIIII", 0x0100, 16, 24, line_no, 0xFFFFFFFF, ns_prefix, ns_uri))
+    xml_chunks = bytearray(struct.pack("<HHIIIII", 0x0100, 16, 24, line_no, 0xFFFFFFFF, ns_prefix, ns_uri))
 
-    def start_elem(name: str, attrs: list[tuple[str, str, str, int, int]]) -> None:
+    def start_elem(tag: str, attrs: list[tuple[str | None, str, str | None, int, int]]) -> None:
         nonlocal line_no
         line_no += 1
-        name_idx = intern(name)
+        sorted_attrs = sorted(
+            attrs,
+            key=lambda a: (0, ATTR_IDS[a[1]]) if (a[0] == ANDROID_NS and a[1] in ATTR_IDS) else (1, sidx(a[1])),
+        )
         attr_blob = bytearray()
-        for a_ns, a_name, raw_s, val_type, val_data in attrs:
-            a_ns_idx = intern(a_ns) if a_ns else 0xFFFFFFFF
-            a_name_idx = intern(a_name)
-            if val_type == T_STR:
-                raw_idx = intern(raw_s)
-                val_data = raw_idx
-            else:
-                raw_idx = 0xFFFFFFFF
-            attr_blob.extend(struct.pack("<IIIIHHBBi", a_ns_idx, a_name_idx, raw_idx, val_type << 24 | 8, 8, 0, val_type, 0, val_data) if False else b"")
-            attr_blob.extend(struct.pack("<IIIIHBBi", a_ns_idx, a_name_idx, raw_idx, 8, 0, val_type, 0, val_data))
+        for ns, aname, raw_s, vtype, vdata in sorted_attrs:
+            raw_idx = sidx(raw_s) if raw_s is not None else 0xFFFFFFFF
+            if vtype == 0x03:
+                vdata = raw_idx
+            attr_blob += struct.pack("<IIIHBBI", sidx(ns), sidx(aname), raw_idx, 8, 0, vtype, vdata & 0xFFFFFFFF)
         chunk_size = 36 + len(attr_blob)
         xml_chunks.extend(
-            struct.pack("<HHIIIIIHHHHHH", 0x0102, 16, chunk_size, line_no, 0xFFFFFFFF, 0xFFFFFFFF, name_idx, 20, 20, len(attrs), 0, 0, 0)
-            + attr_blob
+            struct.pack("<HHIIIIIHHHHHH", 0x0102, 16, chunk_size, line_no, 0xFFFFFFFF, 0xFFFFFFFF, sidx(tag), 20, 20, len(sorted_attrs), 0, 0, 0)
         )
+        xml_chunks.extend(attr_blob)
 
-    def end_elem(name: str) -> None:
+    def end_elem(tag: str) -> None:
         nonlocal line_no
         line_no += 1
-        xml_chunks.extend(struct.pack("<HHIIIII", 0x0103, 16, 24, line_no, 0xFFFFFFFF, 0xFFFFFFFF, intern(name)))
+        xml_chunks.extend(struct.pack("<HHIIIII", 0x0103, 16, 24, line_no, 0xFFFFFFFF, 0xFFFFFFFF, sidx(tag)))
+
+    T_REF, T_STR, T_INT, T_HEX, T_BOOL = 0x01, 0x03, 0x10, 0x11, 0x12
 
     start_elem("manifest", [
-        ("", "package", "com.gharsathi.nepal", T_STR, 0),
-        (ANDROID_NS, "versionCode", "", T_DEC, 1),
-        (ANDROID_NS, "versionName", "1.0.0", T_STR, 0),
+        (None, "package", "com.gharsathi.nepal", T_STR, 0),
+        (ANDROID_NS, "versionCode", None, T_INT, 2),
+        (ANDROID_NS, "versionName", "1.0.1", T_STR, 0),
     ])
     start_elem("uses-sdk", [
-        (ANDROID_NS, "minSdkVersion", "", T_DEC, 26),
-        (ANDROID_NS, "targetSdkVersion", "", T_DEC, 35),
+        (ANDROID_NS, "minSdkVersion", None, T_INT, 26),
+        (ANDROID_NS, "targetSdkVersion", None, T_INT, 35),
     ])
     end_elem("uses-sdk")
 
@@ -198,17 +194,17 @@ def build_manifest_axml() -> bytes:
     end_elem("uses-permission")
 
     start_elem("application", [
-        (ANDROID_NS, "label", "GharSathi", T_STR, 0),
-        (ANDROID_NS, "icon", "", T_REF, 0x7F020000),
-        (ANDROID_NS, "allowBackup", "", T_BOOL, -1),
-        (ANDROID_NS, "usesCleartextTraffic", "", T_BOOL, -1),
-        (ANDROID_NS, "theme", "", T_REF, 0x0103022F),
+        (ANDROID_NS, "label", None, T_REF, 0x7F010000),
+        (ANDROID_NS, "icon", None, T_REF, 0x7F020000),
+        (ANDROID_NS, "theme", None, T_REF, 0x0103022E),
+        (ANDROID_NS, "allowBackup", None, T_BOOL, 0xFFFFFFFF),
+        (ANDROID_NS, "usesCleartextTraffic", None, T_BOOL, 0xFFFFFFFF),
     ])
     start_elem("activity", [
         (ANDROID_NS, "name", "com.gharsathi.nepal.MainActivity", T_STR, 0),
-        (ANDROID_NS, "exported", "", T_BOOL, -1),
-        (ANDROID_NS, "configChanges", "", T_DEC, 0x0480),
-        (ANDROID_NS, "windowSoftInputMode", "", T_DEC, 0x10),
+        (ANDROID_NS, "exported", None, T_BOOL, 0xFFFFFFFF),
+        (ANDROID_NS, "configChanges", None, T_HEX, 0x04A0),
+        (ANDROID_NS, "windowSoftInputMode", None, T_HEX, 0x10),
     ])
     start_elem("intent-filter", [])
     start_elem("action", [(ANDROID_NS, "name", "android.intent.action.MAIN", T_STR, 0)])
